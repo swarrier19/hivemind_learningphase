@@ -4,6 +4,7 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_postgres import PGVector
+from pydantic import BaseModel
 
 load_dotenv()
 
@@ -82,3 +83,27 @@ Document:
             b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text"
         )
     return content
+
+class FAQ(BaseModel):
+    question: str
+    answer: str
+
+
+class FAQList(BaseModel):
+    faqs: list[FAQ]
+
+
+def generate_faqs(path: str) -> list[dict]:
+    """Read the whole PDF and ask the LLM for FAQs in a fixed structure."""
+    pages = PyPDFLoader(path).load()
+    full_text = "\n\n".join(p.page_content for p in pages)
+
+    structured_llm = llm.with_structured_output(FAQList)
+    result = structured_llm.invoke(
+        f"""Write 5 frequently asked questions with short answers about the document below.
+Use only the information in the document.
+
+Document:
+{full_text}"""
+    )
+    return [f.model_dump() for f in result.faqs]
