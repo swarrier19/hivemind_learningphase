@@ -63,3 +63,22 @@ Question: {question}"""
         for d in docs
     ]
     return {"answer": content, "sources": sources}
+
+def summarize_document(path: str) -> str:
+    """Read the whole PDF and ask the LLM for a summary."""
+    pages = PyPDFLoader(path).load()
+    full_text = "\n\n".join(p.page_content for p in pages)
+
+    prompt = f"""Summarise the document below in 5-7 clear bullet points.
+Use only the information in the document.
+
+Document:
+{full_text}"""
+
+    result = llm.invoke(prompt)
+    content = result.content
+    if isinstance(content, list):
+        content = "".join(
+            b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return content

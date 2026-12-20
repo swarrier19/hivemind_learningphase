@@ -2,7 +2,7 @@ import os
 import uuid
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
-from app.rag import ingest_pdf, answer_question
+from app.rag import ingest_pdf, answer_question, summarize_document
 from app.graph import graph
 
 app = FastAPI(title="Document Assistant")
@@ -62,3 +62,10 @@ def chat(req: ChatRequest):
         for d in result["docs"]
     ]
     return {"answer": result["messages"][-1].content, "sources": sources}
+
+@app.post("/documents/{document_id}/summary")
+def summary(document_id: str):
+    path = os.path.join(UPLOAD_DIR, f"{document_id}.pdf")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"summary": summarize_document(path)}
