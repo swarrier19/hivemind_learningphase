@@ -3,6 +3,7 @@ import uuid
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
 from app.rag import ingest_pdf, answer_question
+from app.graph import graph
 
 app = FastAPI(title="Document Assistant")
 
@@ -36,11 +37,28 @@ async def upload_document(file: UploadFile = File(...)):
         "chunks": num_chunks,
     }
 
+
 class ChatRequest(BaseModel):
     document_id: str
     question: str
+    thread_id: str = "default"
 
 
 @app.post("/chat")
 def chat(req: ChatRequest):
-    return answer_question(req.question, req.document_id)
+    result = graph.invoke(
+        {
+            "messages": [("user", req.question)],
+            "document_id": req.document_id,
+        },
+        config={"configurable": {"thread_id": req.thread_id}},
+    )
+    sources = [
+        {
+            "filename": d.metadata["filename"],
+            "page": d.metadata["page"] + 1,
+            "snippet": d.page_content[:200],
+        }
+        for d in result["docs"]
+    ]
+    return {"answer": result["messages"][-1].content, "sources": sources}
