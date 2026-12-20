@@ -1,0 +1,65 @@
+import os
+from dotenv import load_dotenv
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
+from langchain_postgres import PGVector
+
+load_dotenv()
+
+embeddings = GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001")
+vector_store = PGVector(
+    embeddings=embeddings,
+    collection_name="documents",
+    connection=os.environ["DATABASE_URL"],
+)
+llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
+
+
+def ingest_pdf(path: str, document_id: str, filename: str) -> int:
+    """Load a PDF, split it, and store the chunks in pgvector."""
+    pages = PyPDFLoader(path).load()
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+    chunks = splitter.split_documents(pages)
+    for c in chunks:
+        c.metadata["document_id"] = document_id
+        c.metadata["filename"] = filename
+    vector_store.add_documents(chunks)
+    return len(chunks)
+
+def answer_question(question: str, document_id: str, k: int = 4) -> dict:
+    """Retrieve chunks from one document and ask the LLM to answer from them."""
+    # filter so we only search inside the chosen document
+    docs = vector_store.similarity_search(
+        question, k=k, filter={"document_id": document_id}
+    )
+    if not docs:
+        return {"answer": "No content found for this document.", "sources": []}
+
+    context = "\n\n".join(
+        f"[Page {d.metadata['page'] + 1}] {d.page_content}" for d in docs
+    )
+    prompt = f"""Answer the question using ONLY the context below.
+If the answer is not in the context, say "I don't know based on the document."
+
+Context:
+{context}
+
+Question: {question}"""
+
+    result = llm.invoke(prompt)
+    content = result.content
+    if isinstance(content, list):
+        content = "".join(
+            b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text"
+        )
+
+    sources = [
+        {
+            "filename": d.metadata["filename"],
+            "page": d.metadata["page"] + 1,
+            "snippet": d.page_content[:200],
+        }
+        for d in docs
+    ]
+    return {"answer": content, "sources": sources}
